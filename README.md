@@ -251,6 +251,11 @@ PLUGINS_CONFIG = {
 To disable automatic status changes, set both `used_status_name` and
 `stored_status_name` to `None`.
 
+The `asset_import_create_*` settings create an object only if the importing
+user has the permission to add it (for example `dcim.add_manufacturer` and
+`dcim.add_devicetype`). An import finds only the device types, module types,
+rack types and other objects that the user may view.
+
 ### Asset statuses
 
 The default statuses are `stored`, `used` and `retired`. You can add your own

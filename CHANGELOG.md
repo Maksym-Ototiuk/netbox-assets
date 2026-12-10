@@ -3,6 +3,25 @@
 All notable changes to netbox-assets. The versions follow
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- Asset import uses the permissions of the importing user for the objects
+  that it looks up or creates itself, like NetBox for the fields of an
+  import (NetBox 4.7.7 resolves related objects referenced by an attribute
+  only among the objects the user may view, and requires the permission to
+  add the related objects that an import creates):
+  - the device, module or rack type named by `manufacturer` and
+    `model_name` is found only if the user may view it;
+  - with the `asset_import_create_*` settings, a missing manufacturer,
+    device type, module type, rack type or tenant is created only if the
+    user has the permission to add it (including its constraints); an
+    existing one that the user may not view is not created again;
+  - the storage location (by storage site) and the module bay of an
+    assembly end import (by device) are looked up like in the import forms
+    of NetBox 4.7.7.
+
 ## 1.2.4 (2026-12-08)
 
 ### Changed

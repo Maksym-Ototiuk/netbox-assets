@@ -2,7 +2,9 @@ from django.test import override_settings
 
 from core.models import ObjectType
 from dcim.models import Device, DeviceRole, DeviceType, Manufacturer, Site
+from netbox.choices import CSVDelimiterChoices, ImportFormatChoices
 from users.models import ObjectPermission
+from utilities.exceptions import PermissionsViolation
 from utilities.testing import ViewTestCases, post_data
 
 from netbox_assets.models import Asset
@@ -122,13 +124,127 @@ class AssetTestCase(
         asset.refresh_from_db()
         self.assertEqual(asset.status, 'used')
 
+    # csv_data creates manufacturer_csv and device_type_csv, which needs the
+    # permissions to add them
+
     @override_settings(PLUGINS_CONFIG=CONFIG_ALLOW_CREATE_DEVICE_TYPE)
     def test_bulk_import_objects_with_permission(self):
+        self.add_permissions('dcim.add_manufacturer', 'dcim.add_devicetype')
         return super().test_bulk_import_objects_with_permission()
 
     @override_settings(PLUGINS_CONFIG=CONFIG_ALLOW_CREATE_DEVICE_TYPE)
     def test_bulk_import_objects_with_constrained_permission(self):
+        self.add_permissions('dcim.add_manufacturer', 'dcim.add_devicetype')
         return super().test_bulk_import_objects_with_constrained_permission()
+
+    #
+    # Objects that the import form looks up or creates itself: with the
+    # permissions of the user, like the fields of the form
+    #
+
+    def import_assets(self, *rows):
+        data = {
+            'data': '\n'.join(
+                ('serial,status,hardware_kind,manufacturer,model_name', *rows)
+            ),
+            'format': ImportFormatChoices.CSV,
+            'csv_delimiter': CSVDelimiterChoices.AUTO,
+        }
+        return self.client.post(self._get_url('bulk_import'), data)
+
+    def test_bulk_import_hardware_type_not_viewable(self):
+        self.add_permissions('netbox_assets.add_asset', 'dcim.view_manufacturer')
+        count = Asset.objects.count()
+
+        response = self.import_assets('csv4,stored,device,manufacturer1,device_type1')
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'Hardware type not found')
+        self.assertEqual(Asset.objects.count(), count)
+
+        self.add_permissions('dcim.view_devicetype')
+        response = self.import_assets('csv4,stored,device,manufacturer1,device_type1')
+        self.assertHttpStatus(response, 302)
+        self.assertEqual(Asset.objects.count(), count + 1)
+
+    @override_settings(
+        PLUGINS_CONFIG=CONFIG_ALLOW_CREATE_DEVICE_TYPE, EXEMPT_VIEW_PERMISSIONS=['*']
+    )
+    def test_bulk_import_create_device_type_without_permission(self):
+        self.add_permissions('netbox_assets.add_asset')
+        count = Asset.objects.count()
+        row = 'csv4,stored,device,manufacturer_new,device_type_new'
+
+        response = self.import_assets(row)
+        self.assertHttpStatus(response, 200)
+        self.assertContains(
+            response,
+            'Permission dcim.add_manufacturer is required to create manufacturer',
+        )
+        self.assertFalse(Manufacturer.objects.filter(name='manufacturer_new').exists())
+
+        # the manufacturer is created, but deleted again with the failed import
+        self.add_permissions('dcim.add_manufacturer')
+        response = self.import_assets(row)
+        self.assertHttpStatus(response, 200)
+        self.assertContains(
+            response,
+            'Permission dcim.add_devicetype is required to create device type',
+        )
+        self.assertFalse(Manufacturer.objects.filter(name='manufacturer_new').exists())
+        self.assertEqual(Asset.objects.count(), count)
+
+        self.add_permissions('dcim.add_devicetype')
+        response = self.import_assets(row)
+        self.assertHttpStatus(response, 302)
+        self.assertEqual(Asset.objects.count(), count + 1)
+        self.assertTrue(
+            DeviceType.objects.filter(
+                manufacturer__name='manufacturer_new', model='device_type_new'
+            ).exists()
+        )
+
+    @override_settings(
+        PLUGINS_CONFIG=CONFIG_ALLOW_CREATE_DEVICE_TYPE, EXEMPT_VIEW_PERMISSIONS=['*']
+    )
+    def test_bulk_import_create_device_type_constrained_permission(self):
+        self.add_permissions('netbox_assets.add_asset', 'dcim.add_devicetype')
+        obj_perm = ObjectPermission(
+            name='Add manufacturer', actions=['add'], constraints={'name': 'other'}
+        )
+        obj_perm.save()
+        obj_perm.users.add(self.user)
+        obj_perm.object_types.add(ObjectType.objects.get_for_model(Manufacturer))
+        count = Asset.objects.count()
+
+        response = self.import_assets(
+            'csv4,stored,device,manufacturer_new,device_type_new'
+        )
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, PermissionsViolation.message)
+        self.assertFalse(Manufacturer.objects.filter(name='manufacturer_new').exists())
+        self.assertEqual(Asset.objects.count(), count)
+
+    @override_settings(PLUGINS_CONFIG=CONFIG_ALLOW_CREATE_DEVICE_TYPE)
+    def test_bulk_import_create_device_type_manufacturer_not_viewable(self):
+        # an existing manufacturer that the user may not view is not created
+        # again, and no device type is created for it
+        self.add_permissions(
+            'netbox_assets.add_asset',
+            'dcim.add_manufacturer',
+            'dcim.add_devicetype',
+            'dcim.view_devicetype',
+        )
+        count = Asset.objects.count()
+
+        response = self.import_assets(
+            'csv4,stored,device,manufacturer1,device_type_new'
+        )
+        self.assertHttpStatus(response, 200)
+        self.assertEqual(
+            Manufacturer.objects.filter(name__iexact='manufacturer1').count(), 1
+        )
+        self.assertFalse(DeviceType.objects.filter(model='device_type_new').exists())
+        self.assertEqual(Asset.objects.count(), count)
 
 
 class AssetBulkAddTestCase(

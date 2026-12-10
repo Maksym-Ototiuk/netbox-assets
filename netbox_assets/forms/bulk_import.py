@@ -13,13 +13,16 @@ from dcim.models import (
     RackType,
     Site,
 )
+from netbox.context import current_request
 from netbox.forms import (
     NestedGroupModelImportForm,
     NetBoxModelImportForm,
     PrimaryModelImportForm,
 )
 from tenancy.models import Contact, Tenant
+from utilities.exceptions import PermissionsViolation
 from utilities.forms.fields import CSVChoiceField, CSVModelChoiceField
+from utilities.permissions import get_permission_for_model
 
 from ..choices import AssetStatusChoices, HardwareKindChoices
 from ..models import *
@@ -30,6 +33,54 @@ __all__ = (
     'AssetModuleEndImportForm',
     'AssetRoleImportForm',
 )
+
+
+class ImportUserMixin:
+    """
+    Objects that an import form looks up or creates itself, not through one of
+    its fields, with the permissions of the importing user, as NetBox does for
+    its fields:
+
+    - the bulk import view of NetBox restricts the querysets of the fields to
+      the objects that the user may view, and NetBox 4.7.7 resolves the
+      columns that reference a related object by an attribute (`site.slug`)
+      only among them (get_related_filter());
+    - NetBox 4.7.7 requires the permission to add the related objects that an
+      import creates.
+
+    The user is the `user` passed to the form (by the bulk import view of
+    NetBox 4.7.7 and later), else the user of the current request. Outside a
+    request and without a user, nothing is restricted, like the querysets of
+    the fields.
+    """
+
+    def __init__(self, data=None, *args, user=None, **kwargs):
+        if user is not None:
+            kwargs['user'] = user
+        super().__init__(data, *args, **kwargs)
+        self.import_user = user
+
+    def get_import_user(self):
+        if self.import_user is not None:
+            return self.import_user
+        request = current_request.get()
+        return request.user if request is not None else None
+
+    def restrict(self, queryset, action='view'):
+        """The objects of the queryset that the importing user may `action`."""
+        user = self.get_import_user()
+        return queryset if user is None else queryset.restrict(user, action)
+
+    def related_filter(self, path, field_name, value):
+        """
+        Filter for objects related through `path` to the object that `value`
+        identifies in the field `field_name`, to limit the queryset of one
+        field by the value of another.
+        """
+        if hasattr(self, 'get_related_filter'):
+            # NetBox 4.7.7 and later: considers only objects the user may view
+            return self.get_related_filter(path, field_name, value)
+        return {f'{path}__{self.fields[field_name].to_field_name}': value}
 
 
 #
@@ -67,7 +118,7 @@ class AssetRoleImportForm(NestedGroupModelImportForm):
 #
 
 
-class AssetImportForm(PrimaryModelImportForm):
+class AssetImportForm(ImportUserMixin, PrimaryModelImportForm):
     hardware_kind = CSVChoiceField(
         choices=HardwareKindChoices,
         required=True,
@@ -175,7 +226,7 @@ class AssetImportForm(PrimaryModelImportForm):
         elif hardware_kind == 'rack':
             hardware_class = RackType
         try:
-            hardware_type = hardware_class.objects.get(
+            hardware_type = self.restrict(hardware_class.objects.all()).get(
                 manufacturer=manufacturer, model=model
             )
         except ObjectDoesNotExist:
@@ -190,11 +241,9 @@ class AssetImportForm(PrimaryModelImportForm):
 
         if data:
             # filter storage_location queryset on selected storage_site
-            params = {
-                f'site__{self.fields["storage_site"].to_field_name}': data.get(
-                    'storage_site'
-                )
-            }
+            params = self.related_filter(
+                'site', 'storage_site', data.get('storage_site')
+            )
             self.fields['storage_location'].queryset = self.fields[
                 'storage_location'
             ].queryset.filter(**params)
@@ -222,58 +271,44 @@ class AssetImportForm(PrimaryModelImportForm):
         exclude.remove('rack_type')
         return exclude
 
-    def _create_related_objects(self):  # noqa: C901
+    def _create_related_objects(self):
         """
         Create missing related objects (DeviceType, Tenant...). Based on plugin
         settings.
         On exceptions we add to form errors so user gets correct feedback that
         something is wrong.
         """
+        hardware_types = {
+            'device': ('asset_import_create_device_type', DeviceType, True),
+            'module': ('asset_import_create_module_type', ModuleType, False),
+            'rack': ('asset_import_create_rack_type', RackType, True),
+        }
         try:
             # handle creating related resources if they don't exist and enabled in settings
-            if (
-                get_plugin_setting('asset_import_create_device_type')
-                and self.data.get('hardware_kind') == 'device'
-            ):
-                DeviceType.objects.get_or_create(
-                    model__iexact=self.data.get('model_name'),
-                    manufacturer=self._get_or_create_related('manufacturer'),
-                    defaults={
-                        'model': self.data.get('model_name'),
-                        'slug': slugify(self.data.get('model_name')),
-                        'part_number': self._get_clean_value('part_number'),
+            hardware_kind = self.data.get('hardware_kind')
+            model_name = self.data.get('model_name')
+            if hardware_kind in hardware_types and model_name:
+                setting, hardware_class, has_slug = hardware_types[hardware_kind]
+                manufacturer = None
+                if get_plugin_setting(setting) and self.data.get('manufacturer'):
+                    manufacturer = self._get_or_create_related('manufacturer')
+                if manufacturer is not None:
+                    defaults = {
+                        'manufacturer': manufacturer,
+                        'model': model_name,
                         'description': self._get_clean_value('model_description'),
                         'comments': self._get_clean_value('model_comments'),
-                    },
-                )
-            if (
-                get_plugin_setting('asset_import_create_module_type')
-                and self.data.get('hardware_kind') == 'module'
-            ):
-                ModuleType.objects.get_or_create(
-                    model__iexact=self.data.get('model_name'),
-                    manufacturer=self._get_or_create_related('manufacturer'),
-                    defaults={
-                        'model': self.data.get('model_name'),
-                        'part_number': self._get_clean_value('part_number'),
-                        'description': self._get_clean_value('model_description'),
-                        'comments': self._get_clean_value('model_comments'),
-                    },
-                )
-            if (
-                get_plugin_setting('asset_import_create_rack_type')
-                and self.data.get('hardware_kind') == 'rack'
-            ):
-                RackType.objects.get_or_create(
-                    model__iexact=self.data.get('model_name'),
-                    manufacturer=self._get_or_create_related('manufacturer'),
-                    defaults={
-                        'model': self.data.get('model_name'),
-                        'slug': slugify(self.data.get('model_name')),
-                        'description': self._get_clean_value('model_description'),
-                        'comments': self._get_clean_value('model_comments'),
-                    },
-                )
+                    }
+                    if has_slug:
+                        defaults['slug'] = slugify(model_name)
+                    if hardware_class is not RackType:
+                        defaults['part_number'] = self._get_clean_value('part_number')
+                    self._get_or_create(
+                        'model_name',
+                        hardware_class,
+                        {'manufacturer': manufacturer, 'model__iexact': model_name},
+                        defaults,
+                    )
             if get_plugin_setting('asset_import_create_tenant') and self.data.get(
                 'tenant'
             ):
@@ -306,11 +341,48 @@ class AssetImportForm(PrimaryModelImportForm):
         }
         # whatever field was in import data is used as is
         instance_defaults.update({to_field_name: self.data.get(field_name)})
-        instance, _ = klass.objects.get_or_create(
+        return self._get_or_create(
+            field_name,
+            klass,
             # filter on field specified in column header
-            **{to_field_name + '__iexact': self.data.get(field_name)},
-            defaults=instance_defaults,
+            {to_field_name + '__iexact': self.data.get(field_name)},
+            instance_defaults,
         )
+
+    def _get_or_create(self, field_name, model, lookup, defaults):
+        """
+        Return the object of `model` that matches `lookup`, or create it from
+        `defaults` if there is none, with the permissions of the importing user
+        (see ImportUserMixin): an existing object only if the user may view it,
+        a new one only if the user may add it. Otherwise nothing is created and
+        None is returned: the validation of `field_name` then reports the object
+        as not found. A missing permission is reported for `field_name`.
+        """
+        existing = model.objects.filter(**lookup)
+        if existing.exists():
+            # an object that the user may not view is not created again
+            return self.restrict(existing).first()
+
+        user = self.get_import_user()
+        if user is not None:
+            permission = get_permission_for_model(model, 'add')
+            if not user.has_perm(permission):
+                self.add_error(
+                    field_name,
+                    f'Permission {permission} is required to create '
+                    f'{model._meta.verbose_name} "{self.data.get(field_name)}".',
+                )
+                return None
+
+        instance = model.objects.create(**defaults)
+        # object-level permissions (constraints of the add permission); the
+        # import fails because of the error, which deletes the object again
+        if (
+            user is not None
+            and not self.restrict(model.objects.filter(pk=instance.pk), 'add').exists()
+        ):
+            self.add_error(field_name, PermissionsViolation.message)
+            return None
         return instance
 
     def _get_clean_value(self, field_name):
@@ -333,7 +405,7 @@ class AssetImportForm(PrimaryModelImportForm):
 #
 
 
-class AssetModuleEndImportForm(NetBoxModelImportForm):
+class AssetModuleEndImportForm(ImportUserMixin, NetBoxModelImportForm):
     asset = CSVModelChoiceField(
         queryset=Asset.objects.all(),
         to_field_name='id',
@@ -360,9 +432,7 @@ class AssetModuleEndImportForm(NetBoxModelImportForm):
 
         if data:
             # limit module_bay queryset to the selected device
-            params = {
-                f'device__{self.fields["device"].to_field_name}': data.get('device')
-            }
+            params = self.related_filter('device', 'device', data.get('device'))
             self.fields['module_bay'].queryset = self.fields[
                 'module_bay'
             ].queryset.filter(**params)
