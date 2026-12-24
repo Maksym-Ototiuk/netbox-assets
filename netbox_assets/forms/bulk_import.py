@@ -42,22 +42,19 @@ class ImportUserMixin:
     its fields:
 
     - the bulk import view of NetBox restricts the querysets of the fields to
-      the objects that the user may view, and NetBox 4.7.7 resolves the
-      columns that reference a related object by an attribute (`site.slug`)
-      only among them (get_related_filter());
-    - NetBox 4.7.7 requires the permission to add the related objects that an
+      the objects that the user may view, and NetBox resolves the columns
+      that reference a related object by an attribute (`site.slug`) only
+      among them (get_related_filter());
+    - NetBox requires the permission to add the related objects that an
       import creates.
 
     The user is the `user` passed to the form (by the bulk import view of
-    NetBox 4.7.7 and later), else the user of the current request. Outside a
-    request and without a user, nothing is restricted, like the querysets of
-    the fields.
+    NetBox), else the user of the current request. Outside a request and
+    without a user, nothing is restricted, like the querysets of the fields.
     """
 
     def __init__(self, data=None, *args, user=None, **kwargs):
-        if user is not None:
-            kwargs['user'] = user
-        super().__init__(data, *args, **kwargs)
+        super().__init__(data, *args, user=user, **kwargs)
         self.import_user = user
 
     def get_import_user(self):
@@ -70,17 +67,6 @@ class ImportUserMixin:
         """The objects of the queryset that the importing user may `action`."""
         user = self.get_import_user()
         return queryset if user is None else queryset.restrict(user, action)
-
-    def related_filter(self, path, field_name, value):
-        """
-        Filter for objects related through `path` to the object that `value`
-        identifies in the field `field_name`, to limit the queryset of one
-        field by the value of another.
-        """
-        if hasattr(self, 'get_related_filter'):
-            # NetBox 4.7.7 and later: considers only objects the user may view
-            return self.get_related_filter(path, field_name, value)
-        return {f'{path}__{self.fields[field_name].to_field_name}': value}
 
 
 #
@@ -241,7 +227,7 @@ class AssetImportForm(ImportUserMixin, PrimaryModelImportForm):
 
         if data:
             # filter storage_location queryset on selected storage_site
-            params = self.related_filter(
+            params = self.get_related_filter(
                 'site', 'storage_site', data.get('storage_site')
             )
             self.fields['storage_location'].queryset = self.fields[
@@ -432,7 +418,7 @@ class AssetModuleEndImportForm(ImportUserMixin, NetBoxModelImportForm):
 
         if data:
             # limit module_bay queryset to the selected device
-            params = self.related_filter('device', 'device', data.get('device'))
+            params = self.get_related_filter('device', 'device', data.get('device'))
             self.fields['module_bay'].queryset = self.fields[
                 'module_bay'
             ].queryset.filter(**params)

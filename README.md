@@ -160,10 +160,7 @@ the search box of the asset list, add it to the setting
 
 | NetBox | netbox-assets |
 | ------ | ------------- |
-| 4.7.4  | 1.2.1         |
-| 4.7.5  | 1.2.2         |
-| 4.7.6  | 1.2.3         |
-| 4.7.7  | 1.2.4         |
+| 4.7.8  | 1.3.0         |
 
 Every NetBox version in this table has been tested with the plugin: the unit
 tests, and end-to-end tests that follow the
@@ -176,10 +173,14 @@ of a supported NetBox version is added to this table, with a new plugin
 release, as soon as all tests pass with it. A new minor or major NetBox
 version is added after a review.
 
-NetBox 4.7.2 and 4.7.3 are supported by netbox-assets 1.1.x. NetBox 4.7.0 is
-not supported: the database triggers that maintain hierarchical paths could
-not be restored from a database dump in that release
-([netbox#23130](https://github.com/netbox-community/netbox/issues/23130)).
+Older NetBox versions are supported by older releases of the plugin:
+
+- NetBox 4.7.4 to 4.7.7: netbox-assets 1.2.4 (tested with all four).
+- NetBox 4.7.2 and 4.7.3: netbox-assets 1.1.x.
+- NetBox 4.7.0 is not supported: the database triggers that maintain
+  hierarchical paths could not be restored from a database dump in that
+  release
+  ([netbox#23130](https://github.com/netbox-community/netbox/issues/23130)).
 
 NetBox 4.7 requires Python 3.12 or later, PostgreSQL 15 or later with the
 `ltree` extension, and Redis 6 or later.
