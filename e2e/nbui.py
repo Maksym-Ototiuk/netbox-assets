@@ -112,6 +112,29 @@ class NetBoxUI:
         self.page.wait_for_load_state('networkidle')
         return ' '.join(self.page.locator('.page-body').inner_text().split())
 
+    def related_paths(self):
+        """
+        Related Paths of the open trace page: ([(origin, destination)], [origin of
+        the path that the trace shows]).
+        """
+        card = self._related_paths_card()
+        paths = [
+            tuple(cell.strip() for cell in row.locator('td').all_inner_texts()[:2])
+            for row in card.locator('tbody tr').all()
+        ]
+        shown = [o.strip() for o in card.locator('tbody tr.info td:first-child').all_inner_texts()]
+        return paths, shown
+
+    def open_related_path(self, origin):
+        """Click an origin in Related Paths; returns the text of the trace page."""
+        self._related_paths_card().get_by_role('link', name=origin, exact=True).click()
+        self.page.wait_for_load_state('networkidle')
+        return ' '.join(self.page.locator('.page-body').inner_text().split())
+
+    def _related_paths_card(self):
+        heading = self.page.get_by_role('heading', name='Related Paths', exact=True)
+        return self.page.locator('.card').filter(has=heading)
+
     # ---- netbox-assets ----------------------------------------------------
 
     def create_asset(self, module_type, serial, name=None, asset_tag=None):

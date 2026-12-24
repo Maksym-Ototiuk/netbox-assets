@@ -471,8 +471,11 @@ interface to see the path through the breakout cable:
 
 ![Cable trace from switch-3 Ethernet1/49:2 to server-2 eth0](images/brk-09-trace-channel.png)
 
-The trace of the parent interface `Ethernet1/49` shows *No paths found*: in
-NetBox the paths run through its channel subinterfaces.
+In NetBox the paths run through the channel subinterfaces, so the trace of
+the parent interface `Ethernet1/49` shows the paths of its channels:
+*Related Paths* lists `Ethernet1/49:1` to `Ethernet1/49:4`, each to the
+`eth0` of its server, and the trace of the first channel is shown. Click a
+channel in *Related Paths* to see its trace.
 
 ### Uninstall a breakout cable
 

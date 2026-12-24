@@ -19,7 +19,7 @@ def test_breakout_guide(nb):
     guide.assert_documented(
         PROFILE, MODEL_A, MODEL_B, NAME, SERIAL, ASSET_TAG, 'switch-3', 'Ethernet1/49',
         'Ethernet1/49:2', 'server-2 eth0', f'{NAME} [{SERIAL}]', '1C4P:4C1P breakout',
-        'No paths found',
+        'Related Paths', '`Ethernet1/49:1` to `Ethernet1/49:4`',
     )
 
     # Step 1. Import the breakout profile
@@ -70,8 +70,13 @@ def test_breakout_guide(nb):
         assert nb.trace_far_ends(channel['id']) == [f'{server} eth0']
         assert nb.trace_far_ends(nb.interface(server, 'eth0')['id']) == [f'switch-3 Ethernet1/49:{i}']
     assert 'Trace Completed' in nb.trace_page('switch-3', 'Ethernet1/49:2')
-    # the parent has no path of its own
-    assert 'No paths found' in nb.trace_page('switch-3', 'Ethernet1/49')
+    # the parent has no path of its own: its trace shows the paths of the channels
+    # (the first one traced), and a click on a channel shows its trace
+    channel_paths = [(f'Ethernet1/49:{i}', 'eth0') for i in range(1, 5)]
+    assert 'Trace Completed' in nb.trace_page('switch-3', 'Ethernet1/49')
+    assert nb.related_paths() == (channel_paths, ['Ethernet1/49:1'])
+    assert 'Trace Completed' in nb.open_related_path('Ethernet1/49:3')
+    assert nb.related_paths() == (channel_paths, ['Ethernet1/49:3'])
 
     # Uninstall a breakout cable
     nb.uninstall(asset_url, 'SFP+ B4')

@@ -3,10 +3,13 @@
 All notable changes to netbox-assets. The versions follow
 [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 1.3.0 (2026-12-24)
 
 ### Changed
 
+- Tested with NetBox 4.7.8. Minimum NetBox version is 4.7.8, the only
+  tested version; NetBox 4.7.4 to 4.7.7 are supported by netbox-assets
+  1.2.4.
 - Asset import uses the permissions of the importing user for the objects
   that it looks up or creates itself, like NetBox for the fields of an
   import (NetBox 4.7.7 resolves related objects referenced by an attribute
@@ -21,6 +24,11 @@ All notable changes to netbox-assets. The versions follow
   - the storage location (by storage site) and the module bay of an
     assembly end import (by device) are looked up like in the import forms
     of NetBox 4.7.7.
+
+### Documentation
+
+- Cable assemblies guide: the trace of the channelized interface of a
+  breakout cable shows the paths of its channels (NetBox 4.7.8).
 
 ## 1.2.4 (2026-12-08)
 
